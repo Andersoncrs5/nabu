@@ -1,0 +1,77 @@
+groups:
+  - name: nabu-recording
+    interval: 5s
+    rules:
+      - record: nabu:up
+        expr: (time() - timestamp(nabu_raft_term)) < bool 30
+
+      - record: nabu:raft_role:fresh
+        expr: nabu_raft_role unless on (instance) ((time() - timestamp(nabu_raft_role)) > 30)
+
+  - name: nabu-alerts
+    rules:
+      - alert: NabuNoFora
+        expr: nabu:up == 0
+        for: 5s
+        labels: { severity: warning }
+        annotations:
+          summary: "Nó {{ $labels.instance }} parou de reportar"
+
+      - alert: NabuSemLider
+        expr: |
+          (count(nabu:raft_role:fresh == 2) or vector(0)) == 0
+          and on () (count(nabu:raft_role:fresh) or vector(0)) > 0
+        for: 10s
+        labels: { severity: critical }
+        annotations:
+          summary: "Cluster sem líder há mais de 10s (sem quorum?)"
+
+      - alert: NabuMaisDeUmLider
+        expr: count(nabu:raft_role:fresh == 2) > 1
+        for: 15s
+        labels: { severity: critical }
+        annotations:
+          summary: "Mais de um nó se diz líder"
+          description: >
+            Por instantes é legal (um ex-líder isolado ainda não viu o termo
+            novo). Se persistir, é bug no protocolo.
+
+      - alert: NabuEleicoesFrequentes
+        expr: sum(increase(nabu_raft_elections_total[5m])) > 5
+        labels: { severity: warning }
+        annotations:
+          summary: "Mais de 5 eleições em 5 min: líder instável ou rede ruim"
+
+      - alert: NabuTermoDisparando
+        expr: delta(nabu_raft_term[1m]) > 3
+        labels: { severity: warning }
+        annotations:
+          summary: "Termo de {{ $labels.instance }} subindo rápido"
+          description: >
+            Típico de nó isolado se candidatando sem parar (sem PreVote).
+            Quando ele voltar, vai derrubar o líder.
+
+      - alert: NabuReplicacaoAtrasada
+        expr: max by (instance, peer) (nabu_raft_replication_lag) > 100
+        for: 30s
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.peer }} está {{ $value }} entradas atrás do líder"
+
+      - alert: NabuPersistLento
+        expr: |
+          histogram_quantile(0.99,
+            sum by (le, instance) (rate(nabu_raft_persist_duration_seconds_bucket[5m]))
+          ) > 0.05
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "p99 do fsync em {{ $labels.instance }} acima de 50ms"
+          description: "Sem snapshots, cada save reescreve o log inteiro."
+
+      - alert: NabuTimeoutsNaAPI
+        expr: sum by (instance) (rate(nabu_kv_operations_total{result="timeout"}[5m])) > 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "Operações com resultado desconhecido (504) em {{ $labels.instance }}"
