@@ -9,12 +9,9 @@ import (
 	"github.com/Andersoncrs5/nabu/internal/raft/rafttest"
 )
 
-// settle: várias vezes o ElectionTimeoutMax padrão (300ms).
 const settle = 1 * time.Second
 
-// ---------- Eleição ----------
 
-// Três nós elegem um líder, e sem falhas ele se mantém (heartbeats).
 func TestInitialElection(t *testing.T) {
 	c := rafttest.NewCluster(t, 3)
 
@@ -32,8 +29,6 @@ func TestInitialElection(t *testing.T) {
 	}
 }
 
-// Derrubando o líder, outro assume com termo maior; o antigo, ao voltar,
-// vira follower.
 func TestReElection(t *testing.T) {
 	c := rafttest.NewCluster(t, 3)
 
@@ -63,7 +58,6 @@ func TestReElection(t *testing.T) {
 	}
 }
 
-// Sem maioria, ninguém vira líder; com a maioria de volta, elege.
 func TestNoQuorumNoLeader(t *testing.T) {
 	c := rafttest.NewCluster(t, 3)
 
@@ -73,15 +67,13 @@ func TestNoQuorumNoLeader(t *testing.T) {
 	c.Net.Disconnect(leader)
 	c.Net.Disconnect(follower)
 	time.Sleep(settle)
-	c.CheckNoLeader() // o nó restante tenta, mas nunca tem 2 votos
+	c.CheckNoLeader()
 
 	c.Net.Reconnect(follower)
 	c.CheckOneLeader()
 }
 
-// ---------- Replicação ----------
 
-// Comandos propostos ao líder são aplicados por todos, na mesma ordem.
 func TestBasicAgree(t *testing.T) {
 	c := rafttest.NewCluster(t, 3)
 	c.CheckOneLeader()
@@ -93,7 +85,6 @@ func TestBasicAgree(t *testing.T) {
 	}
 }
 
-// Um follower desconectado perde comandos; ao voltar, alcança os outros.
 func TestFollowerRejoin(t *testing.T) {
 	c := rafttest.NewCluster(t, 3)
 	leader := c.CheckOneLeader()
@@ -102,12 +93,12 @@ func TestFollowerRejoin(t *testing.T) {
 	follower := otherThan(c, leader)
 	c.Net.Disconnect(follower)
 
-	// A maioria (2 de 3) continua commitando sem ele.
+
 	c.One(cmd(2), 2)
 	c.One(cmd(3), 2)
 
 	c.Net.Reconnect(follower)
-	idx := c.One(cmd(4), 3) // só passa se o follower recebeu 2, 3 e 4
+	idx := c.One(cmd(4), 3)
 	for i := uint64(1); i <= idx; i++ {
 		if n, _ := c.NCommitted(i); n != 3 {
 			t.Errorf("index %d applied on %d nodes, want 3", i, n)
@@ -115,7 +106,6 @@ func TestFollowerRejoin(t *testing.T) {
 	}
 }
 
-// Sem maioria, nada é commitado.
 func TestNoCommitWithoutQuorum(t *testing.T) {
 	c := rafttest.NewCluster(t, 3)
 	leader := c.CheckOneLeader()
@@ -139,13 +129,9 @@ func TestNoCommitWithoutQuorum(t *testing.T) {
 	for _, id := range c.IDs {
 		c.Net.Reconnect(id)
 	}
-	c.One(cmd(3), 3) // o cluster se recupera
+	c.One(cmd(3), 3)
 }
 
-// Um líder isolado aceita comandos que nunca commitam. Quando ele volta,
-// essas entradas precisam ser apagadas (truncar em conflito) e nenhum nó
-// pode aplicá-las. O Cluster falha o teste se dois nós aplicarem comandos
-// diferentes no mesmo índice.
 func TestDivergentLeaderRejoins(t *testing.T) {
 	c := rafttest.NewCluster(t, 3)
 	c.One(cmd(1), 3)
@@ -153,14 +139,14 @@ func TestDivergentLeaderRejoins(t *testing.T) {
 	old := c.CheckOneLeader()
 	c.Net.Disconnect(old)
 
-	// O ex-líder aceita entradas que nunca terão maioria.
+
 	for i := 0; i < 3; i++ {
 		if _, _, err := c.Nodes[old].Propose([]byte(fmt.Sprintf("lost-%d", i))); err != nil {
 			t.Fatalf("Propose on isolated old leader: %v", err)
 		}
 	}
 
-	// A maioria elege outro líder e segue em frente.
+
 	c.One(cmd(2), 2)
 	c.One(cmd(3), 2)
 
@@ -178,9 +164,7 @@ func TestDivergentLeaderRejoins(t *testing.T) {
 	}
 }
 
-// ---------- Persistência ----------
 
-// Todos caem e voltam: o log sobrevive e o cluster continua de onde parou.
 func TestPersistRestartAll(t *testing.T) {
 	c := rafttest.NewCluster(t, 3)
 	first := c.One(cmd(1), 3)
@@ -196,13 +180,12 @@ func TestPersistRestartAll(t *testing.T) {
 	if second <= first {
 		t.Errorf("new command at index %d, want > %d (log lost on restart?)", second, first)
 	}
-	// Os nós reiniciados reaplicaram o comando antigo a partir do log salvo.
+
 	if n, got := c.NCommitted(first); n != 3 || string(got) != string(cmd(1)) {
 		t.Errorf("index %d after restart: applied on %d nodes with %q, want 3 with %q", first, n, got, cmd(1))
 	}
 }
 
-// O líder cai; os outros seguem; ao voltar, ele alcança o cluster.
 func TestPersistLeaderCrash(t *testing.T) {
 	c := rafttest.NewCluster(t, 3)
 	c.One(cmd(1), 3)
@@ -215,9 +198,6 @@ func TestPersistLeaderCrash(t *testing.T) {
 	c.One(cmd(3), 3)
 }
 
-// Um nó vota, "cai" e volta no mesmo termo: não pode votar em outro
-// candidato. Sem votedFor persistido, teria dois votos no mesmo termo,
-// ou seja, dois líderes possíveis.
 func TestPersistVoteSurvivesRestart(t *testing.T) {
 	storage := rafttest.NewMemoryStorage()
 	newNode := func() *raft.Node {
@@ -239,7 +219,7 @@ func TestPersistVoteSurvivesRestart(t *testing.T) {
 		t.Fatalf("first vote in term 5 not granted")
 	}
 
-	// "Crash": descarta o Node e cria outro a partir do mesmo storage.
+
 	n = newNode()
 	if term, _ := n.State(); term != 5 {
 		t.Errorf("restored term = %d, want 5", term)
@@ -252,7 +232,6 @@ func TestPersistVoteSurvivesRestart(t *testing.T) {
 	}
 }
 
-// ---------- Helpers ----------
 
 func cmd(i int) []byte { return []byte(fmt.Sprintf("cmd-%d", i)) }
 

@@ -7,7 +7,6 @@ import (
 	"time"
 )
 
-// logFromTerms monta um log com sentinela a partir dos termos das entradas.
 func logFromTerms(terms []uint64) []LogEntry {
 	log := []LogEntry{{}}
 	for _, t := range terms {
@@ -16,7 +15,6 @@ func logFromTerms(terms []uint64) []LogEntry {
 	return log
 }
 
-// termsOf devolve os termos das entradas (sem o sentinela).
 func termsOf(log []LogEntry) []uint64 {
 	out := make([]uint64, 0, len(log)-1)
 	for _, e := range log[1:] {
@@ -32,13 +30,13 @@ func entries(terms ...uint64) []LogEntry {
 func TestHandleAppendEntriesLog(t *testing.T) {
 	tests := []struct {
 		name         string
-		log          []uint64 // termos das entradas do follower antes
+		log          []uint64
 		commitIndex  uint64
 		args         AppendEntriesArgs
 		wantSuccess  bool
 		wantLog      []uint64
 		wantCommit   uint64
-		wantConflict uint64 // só conferido quando wantSuccess == false
+		wantConflict uint64
 	}{
 		{
 			name:        "prev além do fim rejeita",
@@ -120,7 +118,7 @@ func TestHandleAppendEntriesLog(t *testing.T) {
 			n := &Node{
 				id:                 "n1",
 				role:               Follower,
-				currentTerm:        tt.args.Term, // mesmo termo: isola as regras de log
+				currentTerm:        tt.args.Term,
 				log:                logFromTerms(tt.log),
 				commitIndex:        tt.commitIndex,
 				logger:             slog.Default(),
@@ -147,8 +145,6 @@ func TestHandleAppendEntriesLog(t *testing.T) {
 	}
 }
 
-// Figure 8: o líder NÃO commita por contagem uma entrada de termo antigo,
-// mesmo que ela esteja na maioria.
 func TestAdvanceCommitIndexFigure8(t *testing.T) {
 	tests := []struct {
 		name       string

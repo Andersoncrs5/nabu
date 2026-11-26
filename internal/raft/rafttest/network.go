@@ -20,8 +20,6 @@ type Handler interface {
 	HandleAppendEntries(args *raft.AppendEntriesArgs) *raft.AppendEntriesReply
 }
 
-// Network conecta nós por ID e permite desconectá-los (queda/partição).
-// Cada Network é independente: vários clusters podem rodar em paralelo.
 type Network struct {
 	mu           sync.Mutex
 	handlers     map[string]Handler
@@ -35,15 +33,12 @@ func NewNetwork() *Network {
 	}
 }
 
-// Register associa (ou substitui, após um restart) o handler de um ID.
 func (nw *Network) Register(id string, h Handler) {
 	nw.mu.Lock()
 	defer nw.mu.Unlock()
 	nw.handlers[id] = h
 }
 
-// Disconnect isola o nó: RPCs de e para ele falham com ErrUnreachable.
-// O nó continua rodando e não sabe que foi isolado, como numa partição real.
 func (nw *Network) Disconnect(id string) {
 	nw.mu.Lock()
 	defer nw.mu.Unlock()
@@ -62,12 +57,10 @@ func (nw *Network) IsConnected(id string) bool {
 	return !nw.disconnected[id]
 }
 
-// Transport devolve o raft.Transport usado pelo nó 'from'.
 func (nw *Network) Transport(from string) raft.Transport {
 	return &transport{nw: nw, from: from}
 }
 
-// route devolve o handler de 'to' se os dois lados estiverem conectados.
 func (nw *Network) route(from, to string) (Handler, bool) {
 	nw.mu.Lock()
 	defer nw.mu.Unlock()
@@ -84,7 +77,7 @@ type transport struct {
 }
 
 func (t *transport) RequestVote(ctx context.Context, peer string, args *raft.RequestVoteArgs) (*raft.RequestVoteReply, error) {
-	argsCopy := *args // rede real copia; aqui evitamos memória compartilhada entre nós
+	argsCopy := *args
 	return call(ctx, t, peer, func(h Handler) *raft.RequestVoteReply {
 		return h.HandleRequestVote(&argsCopy)
 	})

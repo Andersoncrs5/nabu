@@ -1,5 +1,3 @@
-// Package netrpc é o transporte real do v1: RPCs do Raft sobre TCP com
-// net/rpc (biblioteca padrão, codificação gob).
 package netrpc
 
 import (
@@ -13,17 +11,12 @@ import (
 	"github.com/Andersoncrs5/nabu/internal/raft"
 )
 
-// Handler é o lado de entrada de um nó; *raft.Node satisfaz.
-// Definida aqui porque é o netrpc que consome.
 type Handler interface {
 	HandleRequestVote(args *raft.RequestVoteArgs) *raft.RequestVoteReply
 	HandleAppendEntries(args *raft.AppendEntriesArgs) *raft.AppendEntriesReply
 }
 
-// ---------- Servidor ----------
 
-// service adapta o Handler à assinatura que o net/rpc exige:
-// método exportado, (args *T, reply *R) error.
 type service struct{ h Handler }
 
 func (s *service) RequestVote(args *raft.RequestVoteArgs, reply *raft.RequestVoteReply) error {
@@ -36,15 +29,11 @@ func (s *service) AppendEntries(args *raft.AppendEntriesArgs, reply *raft.Append
 	return nil
 }
 
-// Server recebe RPCs do Raft num endereço TCP.
-// Usa rpc.NewServer() próprio, nunca o servidor global do net/rpc:
-// vários nós podem rodar no mesmo processo (testes).
 type Server struct {
 	ln  net.Listener
 	rpc *rpc.Server
 }
 
-// Listen abre addr e prepara o servidor; chame Serve para atender.
 func Listen(addr string, h Handler) (*Server, error) {
 	srv := rpc.NewServer()
 	if err := srv.RegisterName("Raft", &service{h: h}); err != nil {
@@ -57,30 +46,23 @@ func Listen(addr string, h Handler) (*Server, error) {
 	return &Server{ln: ln, rpc: srv}, nil
 }
 
-// Addr é o endereço real (útil com ":0" em testes).
 func (s *Server) Addr() string { return s.ln.Addr().String() }
 
-// Serve atende conexões até Close. Bloqueia: rode numa goroutine.
 func (s *Server) Serve() {
 	for {
 		conn, err := s.ln.Accept()
 		if err != nil {
-			return // listener fechado
+			return
 		}
 		go s.rpc.ServeConn(conn)
 	}
 }
 
-// Close para de aceitar conexões novas.
 func (s *Server) Close() error { return s.ln.Close() }
 
-// ---------- Cliente (raft.Transport) ----------
 
-// Transport implementa raft.Transport com uma conexão reaproveitada por
-// peer. Se uma chamada falhar, a conexão é descartada e a próxima chamada
-// disca de novo.
 type Transport struct {
-	addrs       map[string]string // peer ID -> endereço TCP
+	addrs       map[string]string
 	dialTimeout time.Duration
 
 	mu      sync.Mutex
@@ -111,7 +93,6 @@ func (t *Transport) AppendEntries(ctx context.Context, peer string, args *raft.A
 	return reply, nil
 }
 
-// Close fecha todas as conexões.
 func (t *Transport) Close() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -121,8 +102,6 @@ func (t *Transport) Close() {
 	}
 }
 
-// call faz a chamada respeitando o ctx. O net/rpc não aceita context,
-// então usamos client.Go (assíncrono) e um select.
 func (t *Transport) call(ctx context.Context, peer, method string, args, reply any) error {
 	client, err := t.client(peer)
 	if err != nil {
@@ -133,20 +112,18 @@ func (t *Transport) call(ctx context.Context, peer, method string, args, reply a
 	select {
 	case <-call.Done:
 		if call.Error != nil {
-			// Conexão provavelmente quebrada (peer reiniciou, rede caiu):
-			// descartar para a próxima chamada discar de novo.
+		
+		
 			t.drop(peer, client)
 			return fmt.Errorf("netrpc: %s to %s: %w", method, peer, call.Error)
 		}
 		return nil
 	case <-ctx.Done():
-		// A resposta, se vier, cai no canal com buffer e é descartada.
+	
 		return ctx.Err()
 	}
 }
 
-// client devolve a conexão do peer, discando se preciso.
-// Disca SEM segurar t.mu: um peer fora do ar não pode travar os outros.
 func (t *Transport) client(peer string) (*rpc.Client, error) {
 	t.mu.Lock()
 	c, ok := t.clients[peer]
@@ -168,7 +145,7 @@ func (t *Transport) client(peer string) (*rpc.Client, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if existing, ok := t.clients[peer]; ok {
-		// Outra goroutine discou ao mesmo tempo: fica a primeira.
+	
 		c.Close()
 		return existing, nil
 	}
@@ -185,4 +162,4 @@ func (t *Transport) drop(peer string, c *rpc.Client) {
 	}
 }
 
-var _ raft.Transport = (*Transport)(nil) // checagem em tempo de compilação
+var _ raft.Transport = (*Transport)(nil)

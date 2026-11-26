@@ -14,8 +14,6 @@ import (
 	"github.com/Andersoncrs5/nabu/internal/raft/rafttest"
 )
 
-// Integração: 3 nós Raft reais (rede em memória), cada um com seu Store.
-// Uma escrita no líder aparece no map de todos.
 func TestKVOnRaftCluster(t *testing.T) {
 	ids := []string{"n1", "n2", "n3"}
 	net := rafttest.NewNetwork()
@@ -49,7 +47,6 @@ func TestKVOnRaftCluster(t *testing.T) {
 		t.Cleanup(node.Stop)
 	}
 
-	// Escreve tentando cada nó até achar o líder (como um cliente faria).
 	write := func(key, value string) {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
@@ -74,7 +71,6 @@ func TestKVOnRaftCluster(t *testing.T) {
 		write(fmt.Sprintf("k%d", i), fmt.Sprintf("v%d", i))
 	}
 
-	// Leitura linearizável no líder.
 	for _, id := range ids {
 		if _, isLeader := nodes[id].State(); !isLeader {
 			continue
@@ -85,7 +81,6 @@ func TestKVOnRaftCluster(t *testing.T) {
 		}
 	}
 
-	// Followers não respondem Get (não são líderes): ErrNotLeader.
 	for _, id := range ids {
 		if _, isLeader := nodes[id].State(); isLeader {
 			continue

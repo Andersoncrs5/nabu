@@ -10,15 +10,13 @@ import (
 	"github.com/Andersoncrs5/nabu/internal/raft"
 )
 
-// fakeRaft simula o raft: cada Propose vira, logo depois, uma ApplyMsg.
-// applyTerm permite simular "outra entrada ocupou o índice".
 type fakeRaft struct {
 	mu        sync.Mutex
 	applyCh   chan raft.ApplyMsg
 	index     uint64
 	term      uint64
 	leader    bool
-	applyTerm uint64 // 0 = aplica com o mesmo termo do Propose
+	applyTerm uint64
 }
 
 func (f *fakeRaft) Propose(cmd []byte) (uint64, uint64, error) {
@@ -74,7 +72,7 @@ func TestNotLeader(t *testing.T) {
 }
 
 func TestLeadershipLost(t *testing.T) {
-	// O índice proposto é aplicado com outro termo: o comando se perdeu.
+	
 	s := newTestStore(t, &fakeRaft{leader: true, term: 2, applyTerm: 3})
 	err := s.Set(context.Background(), "a", "1")
 	if !errors.Is(err, ErrLeadershipLost) {
@@ -84,7 +82,7 @@ func TestLeadershipLost(t *testing.T) {
 
 func TestTimeoutIsUnknown(t *testing.T) {
 	f := &fakeRaft{leader: true, term: 1}
-	f.applyCh = make(chan raft.ApplyMsg) // ninguém consome: nunca aplica
+	f.applyCh = make(chan raft.ApplyMsg) 
 	s := New(f, nil)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)

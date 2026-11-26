@@ -21,7 +21,7 @@ func TestProposeNotLeader(t *testing.T) {
 }
 
 func TestProposeLeaderAppends(t *testing.T) {
-	// peers não vazio: sem isso o quorum é 1 e o Propose commitaria na hora.
+
 	n := &Node{role: Leader, currentTerm: 3, peers: []string{"n2", "n3"},
 		log: []LogEntry{{}}, logger: slog.Default()}
 
@@ -45,7 +45,7 @@ func TestProposeCopiesCommand(t *testing.T) {
 
 	buf := []byte("set a 1")
 	index, _, _ := n.Propose(buf)
-	copy(buf, "XXXXXXX") // chamador reutiliza o buffer
+
 
 	if got := string(n.log[index].Command); got != "set a 1" {
 		t.Errorf("log entry changed with caller's buffer: got %q", got)

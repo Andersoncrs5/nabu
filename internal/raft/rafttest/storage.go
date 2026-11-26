@@ -6,12 +6,6 @@ import (
 	"github.com/Andersoncrs5/nabu/internal/raft"
 )
 
-// MemoryStorage é um raft.Storage em memória que sobrevive ao "crash" do
-// nó: o Cluster recria o Node com a mesma MemoryStorage, como um processo
-// que reinicia e lê o disco.
-//
-// Save e Load copiam o log: o que foi salvo não pode mudar depois só
-// porque o Node mexeu no próprio slice (no disco real também não muda).
 type MemoryStorage struct {
 	mu    sync.Mutex
 	state raft.PersistentState
@@ -37,7 +31,6 @@ func (s *MemoryStorage) Load() (raft.PersistentState, error) {
 	return st, nil
 }
 
-// Saves conta quantas vezes Save foi chamado (útil em testes).
 func (s *MemoryStorage) Saves() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()

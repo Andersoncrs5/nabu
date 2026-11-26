@@ -1,5 +1,3 @@
-// Package httpapi expõe o KV por HTTP. Os handlers são adaptadores finos:
-// traduzem HTTP <-> chamadas ao kv e erros -> status codes.
 package httpapi
 
 import (
@@ -14,43 +12,29 @@ import (
 	"github.com/Andersoncrs5/nabu/internal/kv"
 )
 
-// KV é o que a API precisa do kv.Store (definida aqui, quem consome).
 type KV interface {
 	Get(ctx context.Context, key string) (value string, found bool, err error)
 	Set(ctx context.Context, key, value string) error
 	Delete(ctx context.Context, key string) error
 }
 
-// Cluster é o que a API precisa do raft.Node para status e redirect.
 type Cluster interface {
 	State() (term uint64, isLeader bool)
 	LeaderID() string
 }
 
-// Config da API.
 type Config struct {
 	NodeID   string
 	KV       KV
 	Cluster  Cluster
-	HTTPAddr map[string]string // ID do nó -> endereço HTTP (para redirect)
-	Timeout  time.Duration     // tempo máximo por operação; padrão 3s
+	HTTPAddr map[string]string
+	Timeout  time.Duration
 	Logger   *slog.Logger
 }
 
 type api struct{ cfg Config }
 
-const maxValueBytes = 1 << 20 // 1 MiB
-
-// New devolve o http.Handler com as rotas:
-//
-//	GET    /kv/{key}  -> 200 valor | 404
-//	PUT    /kv/{key}  -> 204 (corpo = valor)
-//	DELETE /kv/{key}  -> 204
-//	GET    /status    -> 200 JSON {id, term, is_leader, leader}
-//
-// Em um follower, as rotas /kv respondem 307 com Location apontando para o
-// líder (curl -L segue e reenvia o mesmo método e corpo), ou 503 se o
-// líder é desconhecido (eleição em andamento).
+const maxValueBytes = 1 << 20
 func New(cfg Config) http.Handler {
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 3 * time.Second
@@ -124,12 +108,6 @@ func (a *api) status(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// writeError traduz os erros do kv no contrato HTTP:
-//
-//	ErrNotLeader          -> 307 para o líder (não foi proposto: retry seguro)
-//	ErrLeadershipLost     -> 503 (não foi aplicado: retry seguro)
-//	timeout               -> 504 (resultado DESCONHECIDO: pode ter sido aplicado)
-//	outros                -> 500
 func (a *api) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, kv.ErrNotLeader):

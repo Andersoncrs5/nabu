@@ -12,8 +12,6 @@ import (
 	"github.com/Andersoncrs5/nabu/internal/raft/rafttest"
 )
 
-// lazyHandler permite abrir o listener (e descobrir a porta) antes de o
-// Node existir; o Node é ligado depois.
 type lazyHandler struct {
 	mu sync.Mutex
 	h  Handler
@@ -29,7 +27,6 @@ func (l *lazyHandler) HandleAppendEntries(a *raft.AppendEntriesArgs) *raft.Appen
 	return l.get().HandleAppendEntries(a)
 }
 
-// Três nós Raft conversando por TCP de verdade: elegem líder e replicam.
 func TestRaftOverTCP(t *testing.T) {
 	ids := []string{"n1", "n2", "n3"}
 	addrs := map[string]string{}
@@ -77,7 +74,7 @@ func TestRaftOverTCP(t *testing.T) {
 		t.Cleanup(nodes[id].Stop)
 	}
 
-	// Propor no líder (esperando a eleição).
+
 	var index uint64
 	deadline := time.Now().Add(3 * time.Second)
 	for index == 0 && time.Now().Before(deadline) {

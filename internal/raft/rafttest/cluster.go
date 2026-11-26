@@ -13,11 +13,6 @@ import (
 	"github.com/Andersoncrs5/nabu/internal/raft"
 )
 
-// Cluster sobe N nós numa Network em memória, coleta o que cada um aplica
-// e permite derrubar (Crash) e religar (Restart) nós.
-//
-// Nodes e o mapa de storages só são alterados pela goroutine do teste.
-// mu protege o que os coletores de applyCh escrevem (applied, lastIdx).
 type Cluster struct {
 	t      testing.TB
 	Net    *Network
@@ -27,15 +22,13 @@ type Cluster struct {
 
 	storages  map[string]*MemoryStorage
 	stopApply map[string]chan struct{}
-	wg        sync.WaitGroup // coletores vivos
+	wg        sync.WaitGroup
 
 	mu      sync.Mutex
-	applied map[string]map[uint64][]byte // id -> índice -> comando (encarnação atual)
-	lastIdx map[string]uint64            // id -> último índice aplicado
+	applied map[string]map[uint64][]byte
+	lastIdx map[string]uint64
 }
 
-// NewCluster cria e inicia 'size' nós (n1..nN).
-// Logs ficam desligados; rode com NABU_TEST_LOG=1 para vê-los.
 func NewCluster(t testing.TB, size int) *Cluster {
 	t.Helper()
 
@@ -73,7 +66,7 @@ func NewCluster(t testing.TB, size int) *Cluster {
 	return c
 }
 
-// start cria um Node novo para id, com o storage atual de id, e o inicia.
+
 func (c *Cluster) start(id string) {
 	c.t.Helper()
 
@@ -91,7 +84,7 @@ func (c *Cluster) start(id string) {
 	}
 
 	c.mu.Lock()
-	c.applied[id] = make(map[uint64][]byte) // nova encarnação reaplica do índice 1
+	c.applied[id] = make(map[uint64][]byte) 
 	c.lastIdx[id] = 0
 	c.mu.Unlock()
 
@@ -115,12 +108,12 @@ func (c *Cluster) start(id string) {
 	node.Start()
 }
 
-// record guarda uma entrada aplicada e confere duas propriedades:
-//   - cada nó aplica em ordem, sem buracos (índice = último + 1);
-//   - State Machine Safety (§5.4.3): nenhum nó aplica um comando
-//     diferente de outro no mesmo índice.
-//
-// Roda na goroutine do coletor: usa Errorf (Fatalf só vale na goroutine do teste).
+
+
+
+
+
+
 func (c *Cluster) record(id string, msg raft.ApplyMsg) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -139,11 +132,11 @@ func (c *Cluster) record(id string, msg raft.ApplyMsg) {
 	c.applied[id][msg.Index] = append([]byte(nil), msg.Command...)
 }
 
-// Crash simula a queda do processo: isola, para o nó e preserva o "disco".
-//
-// O storage é trocado por uma cópia: RPCs em voo ainda podem chegar ao
-// Node antigo e mandá-lo persistir; num crash real o processo morto não
-// escreve mais nada no disco, então o Node antigo fica com o storage velho.
+
+
+
+
+
 func (c *Cluster) Crash(id string) {
 	c.t.Helper()
 	c.Net.Disconnect(id)
@@ -161,7 +154,7 @@ func (c *Cluster) Crash(id string) {
 	c.storages[id] = fresh
 }
 
-// Restart sobe um Node novo para id a partir do storage salvo e reconecta.
+
 func (c *Cluster) Restart(id string) {
 	c.t.Helper()
 	c.start(id)
@@ -178,10 +171,10 @@ func others(ids []string, self string) []string {
 	return out
 }
 
-// CheckOneLeader espera até 2s por um líder entre os nós CONECTADOS e o
-// devolve. Falha se algum termo tiver mais de um líder (Election Safety).
-// Líderes em termos diferentes podem coexistir (um ex-líder isolado ainda
-// acha que é líder); vale o do maior termo.
+
+
+
+
 func (c *Cluster) CheckOneLeader() string {
 	c.t.Helper()
 
@@ -217,7 +210,7 @@ func (c *Cluster) CheckOneLeader() string {
 	return ""
 }
 
-// CheckNoLeader falha se algum nó CONECTADO se considerar líder.
+
 func (c *Cluster) CheckNoLeader() {
 	c.t.Helper()
 	for _, id := range c.IDs {
@@ -230,7 +223,7 @@ func (c *Cluster) CheckNoLeader() {
 	}
 }
 
-// NCommitted diz quantos nós já aplicaram o índice e com qual comando.
+
 func (c *Cluster) NCommitted(index uint64) (count int, cmd []byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -243,10 +236,10 @@ func (c *Cluster) NCommitted(index uint64) (count int, cmd []byte) {
 	return count, cmd
 }
 
-// One propõe cmd ao líder (tentando cada nó conectado) até que pelo menos
-// 'expected' nós o apliquem. Devolve o índice. Falha após 10s.
-// Se o líder cair no meio, tenta de novo: o comando pode acabar aplicado
-// duas vezes, o que é aceitável aqui (dedup é assunto do v2).
+
+
+
+
 func (c *Cluster) One(cmd []byte, expected int) uint64 {
 	c.t.Helper()
 
@@ -258,7 +251,7 @@ func (c *Cluster) One(cmd []byte, expected int) uint64 {
 			}
 			index, _, err := c.Nodes[id].Propose(cmd)
 			if err != nil {
-				continue // não é líder
+				continue 
 			}
 
 			wait := time.Now().Add(2 * time.Second)
@@ -268,7 +261,7 @@ func (c *Cluster) One(cmd []byte, expected int) uint64 {
 				}
 				time.Sleep(20 * time.Millisecond)
 			}
-			break // não commitou a tempo: procurar líder de novo
+			break 
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

@@ -44,7 +44,6 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// "Reinício": outro Storage no mesmo diretório.
 	s2, err := Open(dir)
 	if err != nil {
 		t.Fatal(err)

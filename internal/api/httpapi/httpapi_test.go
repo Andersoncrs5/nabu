@@ -62,7 +62,7 @@ func TestAPI(t *testing.T) {
 		{name: "get inexistente", leader: "n1", method: "GET", path: "/kv/nope", wantStatus: 404},
 		{name: "delete", leader: "n1", method: "DELETE", path: "/kv/x", wantStatus: 204},
 		{name: "follower redireciona", kvErr: fmt.Errorf("wrap: %w", kv.ErrNotLeader), leader: "n2",
-			method: "PUT", path: "/kv/a", body: "1", wantStatus: 307, wantLoc: "http://127.0.0.1:8002/kv/a"\},
+			method: "PUT", path: "/kv/a", body: "1", wantStatus: 307, wantLoc: "http://127.0.0.1:8002/kv/a"},
 		{name: "sem líder conhecido", kvErr: kv.ErrNotLeader, leader: "",
 			method: "GET", path: "/kv/a", wantStatus: 503},
 		{name: "liderança perdida", kvErr: kv.ErrLeadershipLost, leader: "n1",
