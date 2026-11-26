@@ -19,6 +19,7 @@ type Config struct {
 	ElectionTimeoutMin time.Duration
 	ElectionTimeoutMax time.Duration
 	RPCTimeout         time.Duration
+	HeartbeatInterval time.Duration
 }
 
 type Node struct {
@@ -28,6 +29,8 @@ type Node struct {
 	storage            Storage
 	applyCh            chan<- ApplyMsg
 	logger             *slog.Logger
+
+	heartbeatInterval time.Duration
 	electionTimeoutMin time.Duration
 	electionTimeoutMax time.Duration
 	rpcTimeout         time.Duration
@@ -75,6 +78,9 @@ func NewNode(cfg Config) (*Node, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
+	if cfg.HeartbeatInterval == 0 {
+		cfg.HeartbeatInterval = 50 * time.Millisecond
+	}
 
 	return &Node{
 		id:                 cfg.ID,
@@ -85,6 +91,7 @@ func NewNode(cfg Config) (*Node, error) {
 		logger:             cfg.Logger.With("node_id", cfg.ID),
 		electionTimeoutMin: cfg.ElectionTimeoutMin,
 		electionTimeoutMax: cfg.ElectionTimeoutMax,
+		heartbeatInterval:  cfg.HeartbeatInterval,
 		rpcTimeout:         cfg.RPCTimeout,
 		log:                []LogEntry{{}},
 		role:               Follower,

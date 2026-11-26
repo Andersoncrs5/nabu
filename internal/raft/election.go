@@ -108,7 +108,7 @@ func (n *Node) startElection(ctx context.Context) {
 
 	votes := 1
 	if votes >= n.quorum() {
-		n.becomeLeader()
+		n.becomeLeader(ctx)
 		return
 	}
 
@@ -148,15 +148,14 @@ func (n *Node) requestVote(ctx context.Context, peer string, args *RequestVoteAr
 	}
 	*votes++
 	if *votes >= n.quorum() {
-		n.becomeLeader()
+		n.becomeLeader(ctx)
 	}
 }
 
 
-func (n *Node) becomeLeader() {
+func (n *Node) becomeLeader(ctx context.Context) {
 	n.role = Leader
 	n.leaderID = n.id
-	
 	next := n.lastLogIndex() + 1
 	n.nextIndex = make(map[string]uint64, len(n.peers))
 	n.matchIndex = make(map[string]uint64, len(n.peers))
@@ -166,4 +165,11 @@ func (n *Node) becomeLeader() {
 	}
 
 	n.logger.Info("became leader", "term", n.currentTerm)
+
+	term := n.currentTerm
+	n.wg.Add(1)
+	go func() {
+		defer n.wg.Done()
+		n.heartbeatLoop(ctx, term)
+	}()
 }
