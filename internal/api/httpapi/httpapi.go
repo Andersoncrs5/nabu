@@ -7,7 +7,12 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/Andersoncrs5/nabu/internal/kv"
 )
@@ -35,6 +40,7 @@ type Config struct {
 type api struct{ cfg Config }
 
 const maxValueBytes = 1 << 20
+
 func New(cfg Config) http.Handler {
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 3 * time.Second
@@ -45,13 +51,26 @@ func New(cfg Config) http.Handler {
 	a := &api{cfg: cfg}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /kv/{key}", a.get)
-	mux.HandleFunc("PUT /kv/{key}", a.put)
-	mux.HandleFunc("DELETE /kv/{key}", a.delete)
-	mux.HandleFunc("GET /status", a.status)
-		mux.HandleFunc("GET /status", a.status)
+	handle(mux, "GET /kv/{key}", a.get)
+	handle(mux, "PUT /kv/{key}", a.put)
+	handle(mux, "DELETE /kv/{key}", a.delete)
+	handle(mux, "GET /status", a.status)
 	registerDocs(mux)
 	return mux
+}
+
+func handle(mux *http.ServeMux, pattern string, h http.HandlerFunc) {
+	_, route, _ := strings.Cut(pattern, " ")
+	routeAttr := attribute.String("http.route", route)
+
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if l, ok := otelhttp.LabelerFromContext(r.Context()); ok {
+			l.Add(routeAttr)
+		}
+		trace.SpanFromContext(r.Context()).SetAttributes(routeAttr)
+		h(w, r)
+	})
+	mux.Handle(pattern, otelhttp.NewHandler(inner, pattern))
 }
 
 func (a *api) get(w http.ResponseWriter, r *http.Request) {
@@ -128,7 +147,8 @@ func (a *api) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, context.DeadlineExceeded):
 		http.Error(w, "timeout: result unknown, command may or may not have been applied", http.StatusGatewayTimeout)
 	default:
-		a.cfg.Logger.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+		a.cfg.Logger.ErrorContext(r.Context(), "request failed",
+			"method", r.Method, "path", r.URL.Path, "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 	}
 }

@@ -6,7 +6,6 @@ import (
 	"time"
 )
 
-
 func (n *Node) lastLogIndex() uint64 {
 	return uint64(len(n.log) - 1)
 }
@@ -31,11 +30,9 @@ func (n *Node) becomeFollower(term uint64) {
 		n.persist()
 	}
 	if n.role == Leader {
-	
-	
 		n.resetElectionTimer()
 	}
-	n.role = Follower
+	n.setRole(Follower)
 	n.leaderID = ""
 	n.logger.Info("became follower", "term", n.currentTerm)
 }
@@ -48,12 +45,9 @@ func (n *Node) isLogUpToDate(lastIndex, lastTerm uint64) bool {
 	return lastIndex >= n.lastLogIndex()
 }
 
-
 func (n *Node) HandleRequestVote(args *RequestVoteArgs) *RequestVoteReply {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-
-
 
 	if args.Term > n.currentTerm {
 		n.becomeFollower(args.Term)
@@ -61,19 +55,16 @@ func (n *Node) HandleRequestVote(args *RequestVoteArgs) *RequestVoteReply {
 
 	reply := &RequestVoteReply{Term: n.currentTerm}
 
-
 	if args.Term < n.currentTerm {
 		n.logger.Debug("vote denied: stale term",
 			"term", n.currentTerm, "candidate", args.CandidateID, "candidate_term", args.Term)
 		return reply
 	}
 
-
 	canVote := n.votedFor == "" || n.votedFor == args.CandidateID
 	if canVote && n.isLogUpToDate(args.LastLogIndex, args.LastLogTerm) {
 		n.votedFor = args.CandidateID
 		n.persist()
-	
 		n.resetElectionTimer()
 		reply.VoteGranted = true
 	}
@@ -82,7 +73,6 @@ func (n *Node) HandleRequestVote(args *RequestVoteArgs) *RequestVoteReply {
 		"term", n.currentTerm, "candidate", args.CandidateID, "granted", reply.VoteGranted)
 	return reply
 }
-
 
 func (n *Node) ticker(ctx context.Context) {
 	t := time.NewTicker(10 * time.Millisecond)
@@ -105,12 +95,12 @@ func (n *Node) ticker(ctx context.Context) {
 
 func (n *Node) startElection(ctx context.Context) {
 	n.currentTerm++
-	n.role = Candidate
+	n.setRole(Candidate)
 	n.votedFor = n.id
 	n.leaderID = ""
 	n.persist()
 	n.resetElectionTimer()
-
+	n.metrics.ElectionStarted(n.currentTerm)
 
 	args := &RequestVoteArgs{
 		Term:         n.currentTerm,
@@ -119,7 +109,6 @@ func (n *Node) startElection(ctx context.Context) {
 		LastLogTerm:  n.lastLogTerm(),
 	}
 	n.logger.Info("starting election", "term", args.Term)
-
 
 	votes := 1
 	if votes >= n.quorum() {
@@ -140,7 +129,9 @@ func (n *Node) requestVote(ctx context.Context, peer string, args *RequestVoteAr
 	rpcCtx, cancel := context.WithTimeout(ctx, n.rpcTimeout)
 	defer cancel()
 
+	start := time.Now()
 	reply, err := n.transport.RequestVote(rpcCtx, peer, args)
+	n.metrics.RequestVoteSent(peer, time.Since(start), rpcResult(err, err == nil && reply.VoteGranted))
 	if err != nil {
 		n.logger.Debug("RequestVote failed", "term", args.Term, "peer", peer, "err", err)
 		return
@@ -149,12 +140,10 @@ func (n *Node) requestVote(ctx context.Context, peer string, args *RequestVoteAr
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
-
 	if reply.Term > n.currentTerm {
 		n.becomeFollower(reply.Term)
 		return
 	}
-
 
 	if n.role != Candidate || n.currentTerm != args.Term {
 		return
@@ -170,10 +159,8 @@ func (n *Node) requestVote(ctx context.Context, peer string, args *RequestVoteAr
 }
 
 func (n *Node) becomeLeader(ctx context.Context) {
-	n.role = Leader
+	n.setRole(Leader)
 	n.leaderID = n.id
-
-
 
 	next := n.lastLogIndex() + 1
 	n.nextIndex = make(map[string]uint64, len(n.peers))
@@ -184,7 +171,6 @@ func (n *Node) becomeLeader(ctx context.Context) {
 	}
 
 	n.logger.Info("became leader", "term", n.currentTerm, "last_index", n.lastLogIndex())
-
 
 	term := n.currentTerm
 	n.wg.Add(1)

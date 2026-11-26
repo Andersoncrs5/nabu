@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 
 	"github.com/Andersoncrs5/nabu/internal/raft"
 )
@@ -16,7 +17,10 @@ const stateFile = "raft-state.gob"
 
 type Storage struct {
 	dir string
+	size atomic.Int64
 }
+
+func (s *Storage) Size() int64 { return s.size.Load() }
 
 func Open(dir string) (*Storage, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {

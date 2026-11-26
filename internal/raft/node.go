@@ -18,6 +18,7 @@ type Config struct {
 	Storage   Storage
 	ApplyCh   chan<- ApplyMsg
 	Logger    *slog.Logger
+	Metrics   Metrics
 
 	ElectionTimeoutMin time.Duration
 	ElectionTimeoutMax time.Duration
@@ -26,18 +27,17 @@ type Config struct {
 }
 
 type Node struct {
-
 	id                 string
 	peers              []string
 	transport          Transport
 	storage            Storage
 	applyCh            chan<- ApplyMsg
 	logger             *slog.Logger
+	metrics            Metrics
 	electionTimeoutMin time.Duration
 	electionTimeoutMax time.Duration
 	heartbeatInterval  time.Duration
 	rpcTimeout         time.Duration
-
 
 	applyNotify  chan struct{}
 	replicateNow chan struct{}
@@ -46,26 +46,19 @@ type Node struct {
 
 	mu sync.Mutex
 
-
-
-	currentTerm uint64    
-	votedFor    string    
+	currentTerm uint64
+	votedFor    string
 	log         []LogEntry
-
-
 
 	commitIndex uint64
 	lastApplied uint64
 
-
-
 	nextIndex  map[string]uint64
 	matchIndex map[string]uint64
 
-
 	role             Role
-	leaderID         string            
-	electionDeadline time.Time         
+	leaderID         string
+	electionDeadline time.Time
 	cancel           context.CancelFunc
 }
 
@@ -100,6 +93,9 @@ func NewNode(cfg Config) (*Node, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
+	if cfg.Metrics == nil {
+		cfg.Metrics = noopMetrics{}
+	}
 
 	st, err := cfg.Storage.Load()
 	if err != nil {
@@ -117,6 +113,7 @@ func NewNode(cfg Config) (*Node, error) {
 		storage:            cfg.Storage,
 		applyCh:            cfg.ApplyCh,
 		logger:             cfg.Logger.With("node_id", cfg.ID),
+		metrics:            cfg.Metrics,
 		electionTimeoutMin: cfg.ElectionTimeoutMin,
 		electionTimeoutMax: cfg.ElectionTimeoutMax,
 		heartbeatInterval:  cfg.HeartbeatInterval,
@@ -127,9 +124,6 @@ func NewNode(cfg Config) (*Node, error) {
 		votedFor:           st.VotedFor,
 		log:                log,
 		role:               Follower,
-	
-	
-	
 	}
 	n.logger.Info("node restored",
 		"term", n.currentTerm, "voted_for", n.votedFor, "last_index", n.lastLogIndex())
