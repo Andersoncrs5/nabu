@@ -21,7 +21,9 @@ func TestProposeNotLeader(t *testing.T) {
 }
 
 func TestProposeLeaderAppends(t *testing.T) {
-	n := &Node{role: Leader, currentTerm: 3, log: []LogEntry{{}}, logger: slog.Default()}
+	// peers não vazio: sem isso o quorum é 1 e o Propose commitaria na hora.
+	n := &Node{role: Leader, currentTerm: 3, peers: []string{"n2", "n3"},
+		log: []LogEntry{{}}, logger: slog.Default()}
 
 	for want := uint64(1); want <= 3; want++ {
 		index, term, err := n.Propose([]byte("cmd"))
@@ -32,10 +34,14 @@ func TestProposeLeaderAppends(t *testing.T) {
 			t.Errorf("Propose = (%d, %d), want (%d, 3)", index, term, want)
 		}
 	}
+	if n.commitIndex != 0 {
+		t.Errorf("commitIndex = %d, want 0 (no follower confirmed yet)", n.commitIndex)
+	}
 }
 
 func TestProposeCopiesCommand(t *testing.T) {
-	n := &Node{role: Leader, currentTerm: 1, log: []LogEntry{{}}, logger: slog.Default()}
+	n := &Node{role: Leader, currentTerm: 1, peers: []string{"n2", "n3"},
+		log: []LogEntry{{}}, logger: slog.Default()}
 
 	buf := []byte("set a 1")
 	index, _, _ := n.Propose(buf)
