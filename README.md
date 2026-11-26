@@ -5,7 +5,26 @@ implementado do zero** (sem hashicorp/raft nem etcd/raft). Projeto de
 estudo: correção e testes acima de quantidade de features.
 
 > **Estado: v1.** Eleição, replicação, persistência com fsync, KV
-> (Set/Get/Delete), API HTTP e transporte TCP (net/rpc).
+> (Set/Get/Delete), API HTTP documentada (OpenAPI 3.1, Scalar e Swagger UI)
+> e transporte TCP (net/rpc). Zero dependências externas: só a stdlib.
+
+## Sumário
+
+- [Requisitos](#requisitos)
+- [Rodando um cluster de 3 nós](#rodando-um-cluster-de-3-nós)
+- [Flags](#flags)
+- [API HTTP](#api-http)
+- [Documentação da API (OpenAPI, Scalar, Swagger)](#documentação-da-api)
+- [Arquitetura](#arquitetura)
+- [As regras do Raft, como eu entendi](#as-regras-do-raft-como-eu-entendi)
+- [Testes](#testes)
+- [Limitações conhecidas](#limitações-conhecidas-próximos-marcos)
+- [Referências](#referências)
+
+## Requisitos
+
+- Go na versão do `go.mod`
+- `curl` para testar na mão
 
 ## Rodando um cluster de 3 nós
 
@@ -28,28 +47,114 @@ Qualquer nó aceita a requisição: um follower responde **307** apontando
 para o líder, e o `curl -L` segue o redirect. Derrube o líder (Ctrl+C ou
 `kill -9`): em menos de um segundo outro nó assume e os dados continuam lá.
 
-| Status | Significado | Retry? |
-|---|---|---|
-| 200 / 204 | aplicado | — |
-| 307 | não sou líder; `Location` = líder | sim (não foi proposto) |
-| 503 | sem líder ou liderança perdida | sim (não foi aplicado) |
-| 504 | timeout: **resultado desconhecido** | só se a operação for idempotente |
+## Flags
+
+| Flag       | Padrão          | Descrição                                                    |
+| ---------- | --------------- | ------------------------------------------------------------ |
+| `-id`      | — (obrigatória) | ID deste nó; precisa existir em `-cluster`                   |
+| `-cluster` | — (obrigatória) | todos os membros, inclusive este: `id=raftAddr/httpAddr,...` |
+| `-data`    | `data`          | diretório de dados; cada nó usa `<data>/<id>/raft-state.gob` |
+| `-debug`   | `false`         | logs de debug do protocolo (votos, AppendEntries, commit)    |
+
+Use um número ímpar de nós: um cluster de 4 tolera as mesmas falhas que um
+de 3 (o nó avisa no log se o tamanho for par).
+
+## API HTTP
+
+| Método   | Rota            | Corpo                 | Sucesso                        | Passa pelo Raft? |
+| -------- | --------------- | --------------------- | ------------------------------ | ---------------- |
+| `GET`    | `/kv/{key}`     | —                     | `200` + valor em `text/plain`  | sim              |
+| `PUT`    | `/kv/{key}`     | valor cru (até 1 MiB) | `204`                          | sim              |
+| `DELETE` | `/kv/{key}`     | —                     | `204` (mesmo se não existir)   | sim              |
+| `GET`    | `/status`       | —                     | `200` + JSON                   | não              |
+| `GET`    | `/openapi.yaml` | —                     | spec OpenAPI 3.1               | não              |
+| `GET`    | `/docs`         | —                     | referência interativa (Scalar) | não              |
+| `GET`    | `/swagger`      | —                     | Swagger UI                     | não              |
+
+A chave é um único segmento de caminho (sem `/`). Para caracteres
+especiais, use percent-encoding: `curl -L localhost:8001/kv/user%3A1`.
+
+### Códigos de resposta
+
+| Status    | Significado                                             | Retry?                           |
+| --------- | ------------------------------------------------------- | -------------------------------- |
+| 200 / 204 | aplicado                                                | —                                |
+| 307       | não sou líder; `Location` = líder, `X-Nabu-Leader` = ID | sim (não foi proposto)           |
+| 404       | chave não existe (só `GET`)                             | —                                |
+| 413       | valor maior que 1 MiB (só `PUT`)                        | não                              |
+| 503       | sem líder ou liderança perdida; `Retry-After: 1`        | sim (não foi aplicado)           |
+| 504       | timeout (3 s): **resultado desconhecido**               | só se a operação for idempotente |
+
+`PUT` e `DELETE` são idempotentes, então repetir depois de um 504 é seguro.
+
+### `/status`
+
+```json
+{ "id": "n2", "term": 3, "is_leader": false, "leader": "n1" }
+```
+
+`leader` vem vazio durante uma eleição. Como não passa pelo Raft, responde
+até num nó isolado, o que o torna útil como health check.
+
+## Documentação da API
+
+Cada nó serve a própria documentação:
+
+| URL                                | O que é                                                            |
+| ---------------------------------- | ------------------------------------------------------------------ |
+| http://localhost:8001/docs         | **Scalar**: referência moderna com cliente HTTP embutido           |
+| http://localhost:8001/swagger      | **Swagger UI**: a interface clássica, com "Try it out"             |
+| http://localhost:8001/openapi.yaml | spec **OpenAPI 3.1** crua (importe no Postman, Insomnia, Bruno...) |
+
+Como funciona:
+
+- O spec fica em `internal/api/httpapi/openapi.yaml` e entra no binário via
+  `go:embed`. Não há geração de código nem anotações, e o projeto continua
+  sem dependências Go.
+- As páginas `/docs` e `/swagger` são HTML estático que carrega o JS das UIs
+  por CDN (jsDelivr e unpkg). Sem internet as páginas abrem em branco, mas o
+  `/openapi.yaml` continua funcionando.
+- O `docs_test.go` falha se uma rota da API não estiver documentada no spec.
+  **Mudou uma rota ou um status? Atualize o `openapi.yaml` junto.**
+
+> **"Try it" pela UI:** abra o `/docs` **no líder** (veja em `/status`).
+> Num follower, o 307 manda o navegador para outra porta (outra origem) e,
+> como a API não envia headers CORS, o navegador bloqueia a resposta.
+
+Para validar o spec localmente (opcional):
+
+```bash
+npx @redocly/cli lint internal/api/httpapi/openapi.yaml
+```
 
 ## Arquitetura
 
 ```
-cmd/nabu            composition root: cria e liga as peças
-internal/api/httpapi   HTTP -> kv (adaptador fino)
-internal/kv            FSM: map + consumo do applyCh
-internal/raft          protocolo, genérico ([]byte + applyCh)
-internal/raft/rafttest rede e storage em memória, helpers de cluster
-internal/storage/file  persistência com fsync
+cmd/nabu                   composition root: cria e liga as peças
+internal/api/httpapi       HTTP -> kv (adaptador fino) + docs OpenAPI
+internal/kv                FSM: map + consumo do applyCh
+internal/raft              protocolo, genérico ([]byte + applyCh)
+internal/raft/rafttest     rede e storage em memória, helpers de cluster
+internal/storage/file      persistência com fsync
 internal/transport/netrpc  RPC real sobre TCP
 ```
 
 As dependências apontam para dentro: `httpapi -> kv -> raft`;
 `storage/file` e `transport/netrpc` implementam interfaces definidas pelo
 `raft`; o `raft` não importa nenhum pacote do projeto.
+
+Caminho de uma escrita:
+
+```
+cliente ──PUT──▶ httpapi ──Set──▶ kv.Store ──Propose──▶ raft (líder)
+                                     ▲                     │ AppendEntries
+                                     │                     ▼
+                                  applyCh ◀── commit ◀── maioria dos nós
+```
+
+O `kv.Store` registra um waiter no índice devolvido pelo `Propose` e espera
+a entrada sair no `applyCh`. Se o termo aplicado for diferente do termo
+proposto, outro líder sobrescreveu aquele índice e a resposta é 503.
 
 ## As regras do Raft, como eu entendi
 
@@ -102,6 +207,10 @@ se dois nós aplicarem comandos diferentes no mesmo índice (State Machine
 Safety). Cenários: eleição, queda do líder, falta de quorum, follower que
 volta, ex-líder com entradas divergentes, crash e restart de todos.
 
+A API HTTP é testada com fakes (`httpapi_test.go`), incluindo o mapeamento
+de erros para 307/503/504, e o `docs_test.go` cobre as rotas de
+documentação e a cobertura do spec.
+
 ## Limitações conhecidas (próximos marcos)
 
 - **v2:** sem dedup de clientes (um retry após timeout pode aplicar o
@@ -110,9 +219,12 @@ volta, ex-líder com entradas divergentes, crash e restart de todos.
 - **v4:** sem snapshots (o log cresce para sempre e cada save reescreve o
   arquivo inteiro); sem mudança de membros; sem PreVote (um nó isolado
   infla o termo e derruba o líder ao voltar).
+- **Docs:** as UIs dependem de CDN; a API não tem CORS, então o "Try it"
+  só funciona abrindo a documentação no líder.
 
 ## Referências
 
-- Ongaro & Ousterhout, *In Search of an Understandable Consensus Algorithm (Extended Version)*
-- Jon Gjengset, *Students' Guide to Raft*
-- MIT 6.5840, *Raft Locking Advice* e *Raft Structure Advice*
+- Ongaro & Ousterhout, _In Search of an Understandable Consensus Algorithm (Extended Version)_
+- Jon Gjengset, _Students' Guide to Raft_
+- MIT 6.5840, _Raft Locking Advice_ e _Raft Structure Advice_
+- [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.0), [Scalar](https://github.com/scalar/scalar), [Swagger UI](https://github.com/swagger-api/swagger-ui)

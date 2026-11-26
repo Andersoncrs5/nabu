@@ -1,0 +1,263 @@
+openapi: 3.1.0
+
+info:
+  title: Nabu
+  version: "1.0.0"
+  summary: Banco key-value distribuído com Raft implementado do zero.
+  description: |
+    API HTTP de um nó do **Nabu**. Todos os nós expõem a mesma API; só o
+    **líder** executa operações de KV. Um follower responde **307** com o
+    endereço do líder no header `Location` (use `curl -L` ou um cliente que
+    siga redirects).
+
+    ## Semântica de erros
+
+    | Status | Significado | Pode repetir? |
+    |---|---|---|
+    | 200 / 204 | aplicado (commitado pela maioria) | — |
+    | 307 | não sou líder; `Location` aponta o líder | sim, não foi proposto |
+    | 503 | sem líder conhecido ou liderança perdida | sim, não foi aplicado |
+    | 504 | timeout: **resultado desconhecido** | só se a operação for idempotente |
+
+    `PUT` e `DELETE` são idempotentes, então repetir após um 504 é seguro.
+
+    ## Consistência
+
+    Toda operação, inclusive `GET`, passa pelo log do Raft. A leitura é
+    linearizável, porém custa uma rodada de replicação.
+
+    ## Chaves
+
+    A chave é um único segmento de caminho: não pode conter `/` nem ser
+    vazia. Use percent-encoding para caracteres especiais
+    (ex.: `user%3A1` para `user:1`).
+
+servers:
+  - url: /
+    description: Este nó (mesma origem da documentação)
+  - url: http://localhost:8001
+    description: n1 (cluster local de exemplo)
+  - url: http://localhost:8002
+    description: n2 (cluster local de exemplo)
+  - url: http://localhost:8003
+    description: n3 (cluster local de exemplo)
+
+tags:
+  - name: kv
+    description: Operações de chave-valor (replicadas via Raft).
+  - name: cluster
+    description: Estado do nó e do cluster.
+
+paths:
+  /kv/{key}:
+    parameters:
+      - $ref: "#/components/parameters/Key"
+
+    get:
+      tags: [kv]
+      operationId: getValue
+      summary: Lê o valor de uma chave
+      description: |
+        Lê o valor atual. A leitura passa pelo log do Raft, então reflete
+        todas as escritas confirmadas antes dela.
+      responses:
+        "200":
+          description: Valor encontrado (corpo cru, sem aspas).
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: mundo
+        "307":
+          $ref: "#/components/responses/NotLeader"
+        "404":
+          description: A chave não existe.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: key not found
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        "504":
+          $ref: "#/components/responses/Timeout"
+
+    put:
+      tags: [kv]
+      operationId: setValue
+      summary: Grava (cria ou sobrescreve) uma chave
+      description: |
+        O corpo inteiro da requisição vira o valor, sem nenhuma
+        transformação. Limite: **1 MiB**. Responde depois que a entrada é
+        commitada pela maioria e aplicada no líder. É idempotente.
+      requestBody:
+        required: true
+        content:
+          text/plain:
+            schema:
+              type: string
+              maxLength: 1048576
+            example: mundo
+      responses:
+        "204":
+          description: Valor gravado e commitado.
+        "307":
+          $ref: "#/components/responses/NotLeader"
+        "413":
+          description: O corpo passa de 1 MiB ou não pôde ser lido.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: value too large or unreadable
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        "504":
+          $ref: "#/components/responses/Timeout"
+
+    delete:
+      tags: [kv]
+      operationId: deleteValue
+      summary: Remove uma chave
+      description: |
+        Remove a chave. Apagar uma chave inexistente também responde 204
+        (a operação é idempotente).
+      responses:
+        "204":
+          description: Chave removida (ou já não existia).
+        "307":
+          $ref: "#/components/responses/NotLeader"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        "504":
+          $ref: "#/components/responses/Timeout"
+
+  /status:
+    get:
+      tags: [cluster]
+      operationId: getStatus
+      summary: Estado deste nó
+      description: |
+        Responde localmente, sem passar pelo Raft. Funciona em qualquer nó,
+        inclusive followers e nós sem quorum. Útil para descobrir o líder e
+        para health checks.
+      responses:
+        "200":
+          description: Estado atual do nó.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+              examples:
+                lider:
+                  summary: Nó líder
+                  value: { id: n1, term: 3, is_leader: true, leader: n1 }
+                follower:
+                  summary: Follower que conhece o líder
+                  value: { id: n2, term: 3, is_leader: false, leader: n1 }
+                sem_lider:
+                  summary: Eleição em andamento
+                  value: { id: n3, term: 4, is_leader: false, leader: "" }
+
+components:
+  parameters:
+    Key:
+      name: key
+      in: path
+      required: true
+      description: Chave (um segmento de caminho, sem `/`).
+      schema:
+        type: string
+        minLength: 1
+      example: ola
+
+  schemas:
+    Status:
+      type: object
+      required: [id, term, is_leader, leader]
+      properties:
+        id:
+          type: string
+          description: ID deste nó (flag `-id`).
+          example: n1
+        term:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Termo Raft atual deste nó.
+          example: 3
+        is_leader:
+          type: boolean
+          description: Se este nó é o líder no termo atual.
+        leader:
+          type: string
+          description: ID do líder que este nó conhece; vazio se nenhum.
+          example: n1
+
+  headers:
+    Location:
+      description: URL da mesma requisição no líder.
+      schema:
+        type: string
+        format: uri
+      example: http://127.0.0.1:8001/kv/ola
+    X-Nabu-Leader:
+      description: ID do líder atual.
+      schema:
+        type: string
+      example: n1
+    Retry-After:
+      description: Segundos sugeridos antes de tentar de novo.
+      schema:
+        type: integer
+      example: 1
+
+  responses:
+    NotLeader:
+      description: |
+        Este nó não é o líder. Repita a mesma requisição na URL do header
+        `Location`. O comando **não** foi proposto.
+      headers:
+        Location:
+          $ref: "#/components/headers/Location"
+        X-Nabu-Leader:
+          $ref: "#/components/headers/X-Nabu-Leader"
+    Unavailable:
+      description: |
+        Sem líder conhecido (eleição em andamento, sem quorum) ou a
+        liderança mudou antes do commit. O comando **não** foi aplicado;
+        é seguro tentar de novo.
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/Retry-After"
+      content:
+        text/plain:
+          schema:
+            type: string
+          examples:
+            sem_lider:
+              value: no leader known, retry later
+            lideranca_perdida:
+              value: leadership changed, command not applied, retry
+    Timeout:
+      description: |
+        O comando foi proposto, mas não foi confirmado dentro do timeout
+        (3 s). **Resultado desconhecido:** pode ou não ter sido aplicado.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "timeout: result unknown, command may or may not have been applied"
+    InternalError:
+      description: Erro inesperado (registrado no log do nó).
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: internal error

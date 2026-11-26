@@ -49,6 +49,8 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("PUT /kv/{key}", a.put)
 	mux.HandleFunc("DELETE /kv/{key}", a.delete)
 	mux.HandleFunc("GET /status", a.status)
+		mux.HandleFunc("GET /status", a.status)
+	registerDocs(mux)
 	return mux
 }
 
