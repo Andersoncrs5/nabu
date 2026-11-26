@@ -231,6 +231,43 @@ waits for the entry to arrive through `applyCh`. If the applied term
 differs from the proposed term, another leader has overwritten that
 index, and the response is 503.
 
+## Observability
+
+Metrics, logs, and traces powered by **OpenTelemetry**, collected by **Grafana Alloy** and stored in **Prometheus**, **Loki**, and **Tempo**, with dashboards and alerts provisioned in **Grafana**.
+
+```bash
+docker compose up -d --build     # 3 nodes + complete observability stack
+go run ./cmd/nabu-load -rate 100 # generate load so the dashboards have data to display
+```
+
+| URL                          | Description                                     |
+| ---------------------------- | ----------------------------------------------- |
+| http://localhost:3000        | Grafana → _Nabu_ folder → _Nabu · Raft cluster_ |
+| http://localhost:9090/alerts | Prometheus alerts                               |
+| http://localhost:12345       | Alloy (pipeline graph)                          |
+| http://localhost:8001/docs   | n1 API documentation                            |
+
+Dependency rule: `raft` still depends only on the standard library (it emits events through a `Metrics` interface); `kv` and `httpapi` only use the OTel **API**; the SDK lives in `internal/telemetry` and `cmd/nabu`. Without `-otel-endpoint`, everything defaults to noop.
+
+Grafana correlation: a `PUT` trace shows
+`PUT /kv/{key} → kv.set → raft.propose → raft.commit`; from there, you can jump to the logs with the same `trace_id` in Loki, and the latency chart's dots (exemplars) open the trace for that specific request.
+
+### Experiments
+
+```bash
+docker compose kill n1     # shuts it down (if it's the leader, observe the election in "Role of Each Node")
+docker compose start n1    # rejoins as a follower and receives the log
+docker compose pause n2    # freezes the process (heartbeats stop)
+docker compose unpause n2
+
+docker network disconnect nabu_default nabu-n3-1
+docker network connect nabu_default nabu-n3-1
+```
+
+To run the nodes outside Docker while keeping only the observability stack inside Docker:
+
+`go run ./cmd/nabu ... -otel-endpoint localhost:4318`.
+
 ## Raft rules, as I understand them
 
 ```{=html}
