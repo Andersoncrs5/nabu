@@ -8,6 +8,8 @@ import (
 	"time"
 )
 
+var ErrNotLeader = errors.New("raft: not leader")
+
 type Config struct {
 	ID        string
 	Peers     []string
@@ -130,4 +132,28 @@ func (n *Node) State() (term uint64, isLeader bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.currentTerm, n.role == Leader
+}
+
+func (n *Node) Propose(cmd []byte) (index, term uint64, err error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	if n.role != Leader {
+		return 0, 0, ErrNotLeader
+	}
+
+	n.log = append(n.log, LogEntry{
+		Term:    n.currentTerm,
+		Command: append([]byte(nil), cmd...), 
+	})
+	
+	index = n.lastLogIndex()
+	n.logger.Debug("command proposed", "term", n.currentTerm, "index", index)
+	return index, n.currentTerm, nil
+}
+
+func (n *Node) LeaderID() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.leaderID
 }
