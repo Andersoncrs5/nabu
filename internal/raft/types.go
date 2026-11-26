@@ -33,3 +33,15 @@ type ApplyMsg struct {
 	Term    uint64
 	Command []byte
 }
+
+type RequestVoteArgs struct {
+	Term         uint64
+	CandidateID  string
+	LastLogIndex uint64
+	LastLogTerm  uint64
+}
+
+type RequestVoteReply struct {
+	Term        uint64
+	VoteGranted bool
+}
